@@ -359,13 +359,13 @@ impl SshAgentHandler for Handler {
         private_key: PrivateKey,
         constraints: Vec<Constraint>,
     ) -> Result<Response, AgentError> {
-        trace!("Add Identity Constrained call");
-        if !constraints.is_empty() {
-            trace!("Key is being added with constraints");
+        match constraints.as_slice() {
+            [] => {}
+            // OpenSSH sends provider metadata when adding a security key.
+            [Constraint::Extension(name, _)] if name == "sk-provider@openssh.com" => {}
+            _ => return Ok(Response::Failure),
         }
-        let public_key = private_key.pubkey.encode();
-        self.identities.lock().await.insert(public_key, private_key);
-        Ok(Response::Success)
+        self.add_identity(private_key).await
     }
 
     async fn identities(&self) -> Result<Response, AgentError> {
@@ -1150,6 +1150,35 @@ mod tests {
             },
             key_blob,
             fido_blob,
+        }
+    }
+
+    #[tokio::test]
+    async fn constrained_add_accepts_only_provider_metadata() {
+        let extension = |name: &str| Constraint::Extension(name.into(), vec![]);
+        let provider = "sk-provider@openssh.com";
+        let destination = "restrict-destination-v00@openssh.com";
+
+        for (constraints, accepted) in [
+            (vec![], true),
+            (vec![extension(provider)], true),
+            (vec![Constraint::Lifetime(60)], false),
+            (vec![Constraint::Confirm], false),
+            (vec![extension(destination)], false),
+            (vec![extension("unknown")], false),
+            (vec![extension(provider), Constraint::Confirm], false),
+        ] {
+            let handler = test_handler(false, true, false, false, false).handler;
+            let key = PrivateKey::new(KeyTypeKind::Ed25519, "test").unwrap();
+            let public_key = key.pubkey.encode();
+            let response = handler
+                .add_identity_constrained(key, constraints)
+                .await
+                .unwrap();
+
+            assert_eq!(matches!(response, Response::Success), accepted);
+            let identities = handler.identities.lock().await;
+            assert_eq!(identities.contains_key(&public_key), accepted);
         }
     }
 
