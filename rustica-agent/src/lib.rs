@@ -359,13 +359,20 @@ impl SshAgentHandler for Handler {
         private_key: PrivateKey,
         constraints: Vec<Constraint>,
     ) -> Result<Response, AgentError> {
-        match constraints.as_slice() {
-            [] => {}
+        trace!("Add Identity Constrained call");
+        if !constraints.is_empty() {
+            trace!("Key is being added with constraints");
             // OpenSSH sends provider metadata when adding a security key.
-            [Constraint::Extension(name, _)] if name == "sk-provider@openssh.com" => {}
-            _ => return Ok(Response::Failure),
+            if !matches!(
+                constraints.as_slice(),
+                [Constraint::Extension(name, _)] if name == "sk-provider@openssh.com"
+            ) {
+                return Ok(Response::Failure);
+            }
         }
-        self.add_identity(private_key).await
+        let public_key = private_key.pubkey.encode();
+        self.identities.lock().await.insert(public_key, private_key);
+        Ok(Response::Success)
     }
 
     async fn identities(&self) -> Result<Response, AgentError> {
