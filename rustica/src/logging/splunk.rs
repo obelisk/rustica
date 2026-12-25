@@ -80,7 +80,12 @@ impl RusticaLogger for SplunkLogger {
 
         self.runtime.spawn(async move {
             match res.send().await {
-                Ok(_) => (),
+                Ok(response) => {
+                    let status = response.status();
+                    if status.is_client_error() || status.is_server_error() {
+                        error!("Could not log to Splunk: HTTP {status}");
+                    }
+                }
                 Err(e) => error!("Could not log to Splunk: {e}"),
             };
         });
